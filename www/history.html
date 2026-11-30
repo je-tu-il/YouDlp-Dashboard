@@ -2121,6 +2121,18 @@
                 <button class="btn-card primary" style="width:100%" onclick="updateYtDlp()">🔄 Vérifier / Mettre à jour yt-dlp</button>
             </div>
 
+            <!-- Cookies YouTube -->
+            <div style="background:var(--input-bg); padding:1rem; border-radius:var(--radius-md); border:1px solid var(--border-subtle); margin-bottom:1.2rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
+                    <div style="font-weight:700; font-size:0.95rem;">🍪 Cookies YouTube (Session mémorisée)</div>
+                    <span id="notif-cookies-status" style="font-size:0.8rem; font-weight:700; color:var(--text-muted)">...</span>
+                </div>
+                <div style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:0.75rem;">
+                    Utilisés pour télécharger les vidéos privées/restreintes et les sous-titres sans blocage 429.
+                </div>
+                <button class="btn-card primary" style="width:100%" onclick="connectYoutubeCookies()">🔐 Connecter / Rafraîchir YouTube</button>
+            </div>
+
             <!-- Erreurs récentes -->
             <div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem;">
@@ -2214,6 +2226,10 @@
                 </div>
                 <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.35rem;">Vérification automatique (hebdomadaire) : <span id="sys-lastcheck">...</span></div>
                 <button class="btn-card" style="margin-top:0.6rem; width:100%" onclick="updateYtDlp()">🔄 Vérifier / Mettre à jour yt-dlp</button>
+                <div style="font-size:0.82rem; color:var(--text-secondary); margin-top:0.75rem; padding-top:0.65rem; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                    <span>Cookies YouTube : <strong id="sys-cookies" style="color:var(--text-primary)">...</strong></span>
+                    <button class="btn-card primary" style="padding:0.3rem 0.65rem; font-size:0.78rem;" onclick="connectYoutubeCookies()">🔐 Connecter</button>
+                </div>
             </div>
 
             <div class="modal-actions">
@@ -2605,6 +2621,16 @@
                 if (notifLast) notifLast.innerText = data.lastCheck || 'Jamais';
 
                 const notifYStatus = document.getElementById('notif-ytdlp-status');
+                const sysC = document.getElementById('sys-cookies');
+                const notifC = document.getElementById('notif-cookies-status');
+                if (sysC) {
+                    sysC.innerText = data.cookiesStatus || 'Non configurés';
+                    sysC.style.color = data.cookiesValid ? 'var(--success)' : 'var(--warning)';
+                }
+                if (notifC) {
+                    notifC.innerText = data.cookiesStatus || 'Non configurés';
+                    notifC.style.color = data.cookiesValid ? 'var(--success)' : 'var(--warning)';
+                }
                 if (data.ytdlpUpdate) {
                     if (notifYStatus) {
                         notifYStatus.innerText = '⚠️ Mise à jour dispo (' + data.ytdlpUpdate + ')';
@@ -2628,6 +2654,13 @@
             api('update_ytdlp', '');
             showToast("Vérification / Mise à jour de yt-dlp lancée...", "info");
             setTimeout(checkSystemInfo, 3000);
+        }
+
+        function connectYoutubeCookies() {
+            api('youtube_auth', '');
+            showToast("Ouverture de Brave Portable pour les cookies YouTube...", "info");
+            setTimeout(checkSystemInfo, 4000);
+            setTimeout(checkSystemInfo, 10000);
         }
 
         // Redirection vers l'onglet Téléchargement personnalisé

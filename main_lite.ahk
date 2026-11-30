@@ -537,9 +537,13 @@ ProcessQueue:
         statusFile := A_ScriptDir "\db\last_dl.txt"
         FileDelete, %statusFile%
 
+        cookiesPath := A_ScriptDir "\db\cookies.txt"
+        cookiesFlag := FileExist(cookiesPath) ? ("--cookies """ . cookiesPath . """") : ""
+        clientFlag := FileExist(cookiesPath) ? "" : "--extractor-args ""youtube:player_client=android,web"""
+
         if (type = "mp3") {
             audioQual := (quality != "" && InStr(quality, "k")) ? quality : SettingAudioQuality
-            cmdArgs := "-f ""bestaudio[language=fr]/bestaudio/best"" -x --audio-format mp3 --audio-quality " audioQual " " ffmpegFlag " -P ""home:" SettingPathMP3 """ -o ""%(title)s.%(ext)s"" --retries infinite --fragment-retries infinite " sbFlag " --no-warnings --extractor-args ""youtube:player_client=android,web"" --postprocessor-args ""ffmpeg:-avoid_negative_ts make_zero"" --print-to-file ""after_move:%(title)s|||%(filepath)s|||%(id)s|||mp3|||%(duration)s|||%(uploader)s"" """ histFile """ --print-to-file ""after_video:OK:%(id)s"" """ statusFile """ """ url """"
+            cmdArgs := "-f ""bestaudio[language=fr]/bestaudio/best"" -x --audio-format mp3 --audio-quality " audioQual " " ffmpegFlag " " cookiesFlag " -P ""home:" SettingPathMP3 """ -o ""%(title)s.%(ext)s"" --retries infinite --fragment-retries infinite " sbFlag " --no-warnings " clientFlag " --postprocessor-args ""ffmpeg:-avoid_negative_ts make_zero"" --print-to-file ""after_move:%(title)s|||%(filepath)s|||%(id)s|||mp3|||%(duration)s|||%(uploader)s"" """ histFile """ --print-to-file ""after_video:OK:%(id)s"" """ statusFile """ """ url """"
         } else {
             ; Sélection résolution vidéo
             if (quality = "1080") {
@@ -552,7 +556,7 @@ ProcessQueue:
                 ; 720p par défaut
                 videoFmt := "bestvideo[height<=720][ext=mp4]+bestaudio[language^=fr][ext=m4a]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best"
             }
-            cmdArgs := "-f """ videoFmt """ --merge-output-format mp4 " ffmpegFlag " -P ""home:" SettingPathMP4 """ -o ""%(title)s.%(ext)s"" --retries infinite --fragment-retries infinite " sbFlag " --no-warnings --extractor-args ""youtube:player_client=android,web"" --print-to-file ""after_move:%(title)s|||%(filepath)s|||%(id)s|||mp4|||%(duration)s|||%(uploader)s"" """ histFile """ --print-to-file ""after_video:OK:%(id)s"" """ statusFile """ """ url """"
+            cmdArgs := "-f """ videoFmt """ --merge-output-format mp4 " ffmpegFlag " " cookiesFlag " -P ""home:" SettingPathMP4 """ -o ""%(title)s.%(ext)s"" --retries infinite --fragment-retries infinite " sbFlag " --no-warnings " clientFlag " --print-to-file ""after_move:%(title)s|||%(filepath)s|||%(id)s|||mp4|||%(duration)s|||%(uploader)s"" """ histFile """ --print-to-file ""after_video:OK:%(id)s"" """ statusFile """ """ url """"
         }
 
         DetectHiddenWindows, On
@@ -792,6 +796,11 @@ class HttpServer extends SocketTCP {
                     json .= "}"
                     len := StrPut(json, "UTF-8") - 1
                     this.SendText("HTTP/1.1 200 OK`r`nConnection: close`r`nCache-Control: no-store, no-cache, must-revalidate, max-age=0`r`nContent-Type: application/json; charset=UTF-8`r`nContent-Length: " len "`r`n`r`n" json)
+                } else if (path = "/auth-youtube") {
+                    Run, python "%A_ScriptDir%\scripts\yt_auth_login.py", %A_ScriptDir%, Hide
+                    html := "<!DOCTYPE html><html><head><meta charset='utf-8'><title>YouDlp Dashboard - Connexion YouTube</title></head><body style='font-family:sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'><div style='text-align:center'><h2>Connexion YouTube lancée</h2><p>Connectez-vous dans la fenêtre Brave Portable qui vient de s'ouvrir. Cet onglet va se fermer...</p></div><script>setTimeout(function(){window.close();},1800);</script></body></html>"
+                    len := StrPut(html, "UTF-8") - 1
+                    this.SendText("HTTP/1.1 200 OK`r`nConnection: close`r`nContent-Type: text/html; charset=UTF-8`r`nContent-Length: " len "`r`n`r`n" html)
                 } else if (path = "/api/sysinfo") {
                     ytdlpStatus := "Disponible"
                     targetYt := YtDlpExe ? YtDlpExe : (A_ScriptDir "\bin\yt-dlp.exe")
@@ -805,7 +814,19 @@ class HttpServer extends SocketTCP {
                     if (SettingLastUpdateCheck != "") {
                         lastCheckStr := SubStr(SettingLastUpdateCheck, 1, 4) . "-" . SubStr(SettingLastUpdateCheck, 5, 2) . "-" . SubStr(SettingLastUpdateCheck, 7, 2)
                     }
-                    json := "{""ytdlp"":""" JsonEscape(ytdlpStatus) """,""ffmpeg"":""" JsonEscape(ffmpegStatus) """,""lastCheck"":""" JsonEscape(lastCheckStr) """,""ytdlpUpdate"":""" JsonEscape(GlobalYtDlpUpdate) """}"
+                    cPath := A_ScriptDir "\db\cookies.txt"
+                    cookiesValid := "false"
+                    cookiesStatus := "Non configurés"
+                    if FileExist(cPath) {
+                        FileGetSize, cSize, %cPath%
+                        if (cSize > 50) {
+                            cookiesValid := "true"
+                            FileGetTime, cMod, %cPath%, M
+                            FormatTime, cModFmt, %cMod%, dd/MM/yyyy HH:mm
+                            cookiesStatus := "Actifs (" . cModFmt . ")"
+                        }
+                    }
+                    json := "{""ytdlp"":""" JsonEscape(ytdlpStatus) """,""ffmpeg"":""" JsonEscape(ffmpegStatus) """,""lastCheck"":""" JsonEscape(lastCheckStr) """,""ytdlpUpdate"":""" JsonEscape(GlobalYtDlpUpdate) """,""cookiesValid"":" cookiesValid ",""cookiesStatus"":""" JsonEscape(cookiesStatus) """}"
                     len := StrPut(json, "UTF-8") - 1
                     this.SendText("HTTP/1.1 200 OK`r`nConnection: close`r`nCache-Control: no-store, no-cache, must-revalidate, max-age=0`r`nContent-Type: application/json; charset=UTF-8`r`nContent-Length: " len "`r`n`r`n" json)
                 } else if (path = "/api/library") {
@@ -1141,6 +1162,8 @@ class HttpServer extends SocketTCP {
                             FileAppend, %requeueUrl%|%requeueFormat%|%requeueTitle%`n, %A_ScriptDir%\db\queue.txt
                     } else if (action = "update_ytdlp" || action = "check_update") {
                         SetTimer, AsyncManualUpdateYtDlp, -50
+                    } else if (action = "youtube_auth") {
+                        Run, python "%A_ScriptDir%\scripts\yt_auth_login.py", %A_ScriptDir%, Hide
                     }
 
                     UpdateStateHash()
