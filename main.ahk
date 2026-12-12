@@ -464,6 +464,7 @@ ProcessQueue:
                 cleanT := CurrentDownloadTitle ? CurrentDownloadTitle : "Échec"
                 errLog := A_ScriptDir "\db\last_error.txt"
                 FileRead, errTxt, %errLog%
+                errReason := ExtractErrReason(errTxt)
                 if (CurrentDownloadRetry < 1) {
                     ; 1er échec : mise à jour forcée de yt-dlp/ffmpeg puis nouvelle tentative automatique
                     RequeueCurrent(1)
@@ -479,11 +480,11 @@ ProcessQueue:
                             RequeueCurrent(2)
                             LaunchBraveAuth()
                         } else {
-                            FileAppend, %cleanVid%|||%CurrentDownloadType%|||Échec du téléchargement|||%cleanT%`n, %A_ScriptDir%\db\errors.txt
+                            FileAppend, %cleanVid%|||%CurrentDownloadType%|||%errReason%|||%cleanT%`n, %A_ScriptDir%\db\errors.txt
                         }
                     }
                 } else {
-                    FileAppend, %cleanVid%|||%CurrentDownloadType%|||Échec du téléchargement|||%cleanT%`n, %A_ScriptDir%\db\errors.txt
+                    FileAppend, %cleanVid%|||%CurrentDownloadType%|||%errReason%|||%cleanT%`n, %A_ScriptDir%\db\errors.txt
                     SafeTrayTip("YouDlp Dashboard", "Échec du téléchargement : " . cleanT, 4, 3)
                 }
             }
@@ -545,7 +546,7 @@ ProcessQueue:
     if (WaitingCookies) {
         cStamp := ""
         FileGetTime, cStamp, %A_ScriptDir%\db\cookies.txt, M
-        if (cStamp != WaitingCookiesStamp || (A_TickCount - WaitingCookiesStart) > 330000) {
+        if (cStamp != WaitingCookiesStamp || (A_TickCount - WaitingCookiesStart) > 960000) {
             WaitingCookies := false
         } else {
             SetTimer, ProcessQueue, 2000
@@ -1487,6 +1488,38 @@ LaunchBraveAuth() {
             MsgBox, 16, YouDlp Dashboard, Impossible de lancer Python pour la connexion Brave.
         }
     }
+}
+
+; Extrait la vraie raison de l'échec depuis la sortie d'erreur de yt-dlp
+ExtractErrReason(txt) {
+    reason := ""
+    Loop, Parse, txt, `n, `r
+    {
+        line := Trim(A_LoopField)
+        if (InStr(line, "ERROR:") = 1)
+            reason := line
+    }
+    if (reason = "") {
+        Loop, Parse, txt, `n, `r
+        {
+            if (Trim(A_LoopField) != "")
+                reason := Trim(A_LoopField)
+        }
+    }
+    reason := RegExReplace(reason, "^ERROR:\s*", "")
+    reason := RegExReplace(reason, "^\[[^\]]+\]\s*[\w-]{11}:\s*", "")
+    if InStr(reason, "Sign in to confirm")
+        reason := "YouTube demande une connexion (anti-bot) - " . reason
+    else if InStr(reason, "Requested format is not available")
+        reason := "Format indisponible (yt-dlp à mettre à jour ?) - " . reason
+    else if InStr(reason, "Private video")
+        reason := "Vidéo privée - " . reason
+    else if InStr(reason, "Video unavailable")
+        reason := "Vidéo indisponible - " . reason
+    reason := StrReplace(reason, "|", "/")
+    if (StrLen(reason) > 300)
+        reason := SubStr(reason, 1, 300) . "…"
+    return (reason = "") ? "Échec du téléchargement (raison inconnue)" : reason
 }
 
 ; Remet l'élément courant en tête de file avec un compteur de tentatives

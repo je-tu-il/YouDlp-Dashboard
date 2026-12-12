@@ -5,3 +5,4 @@
 *.lnk
 Release/*.exe
 Release/*.zip
+*.old

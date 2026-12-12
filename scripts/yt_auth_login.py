@@ -80,35 +80,35 @@ async def fetch_cookies_over_cdp(ws) -> list[dict]:
     return data.get("result", {}).get("cookies", [])
 
 
-async def wait_for_youtube_cookies() -> list[dict] | None:
-    deadline = time.time() + 300
+def is_logged_in(cookies: list[dict]) -> bool:
+    names = {c["name"] for c in cookies if "youtube.com" in c.get("domain", "")}
+    return {"SID", "SAPISID"}.issubset(names) or "LOGIN_INFO" in names
+
+
+async def watch_browser_cookies(deadline: float) -> list[dict] | None:
+    """Garde Brave ouvert tant que l'utilisateur ne le ferme pas.
+    Mémorise le dernier jeu de cookies YouTube connectés ; renvoyé à la fermeture."""
     ws_url = None
-    while time.time() < deadline:
+    while time.time() < deadline and not ws_url:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=2) as r:
-                info = json.loads(r.read().decode("utf-8"))
-                ws_url = info.get("webSocketDebuggerUrl")
-                if ws_url:
-                    break
+                ws_url = json.loads(r.read().decode("utf-8")).get("webSocketDebuggerUrl")
         except Exception:
             await asyncio.sleep(0.5)
-
     if not ws_url:
         return None
 
-    async with websockets.connect(ws_url, max_size=10 * 1024 * 1024) as ws:
-        while time.time() < deadline:
-            cookies = await fetch_cookies_over_cdp(ws)
-            yt_names = {
-                c["name"]
-                for c in cookies
-                if "youtube.com" in c.get("domain", "")
-            }
-            if {"SID", "SAPISID"}.issubset(yt_names) or "LOGIN_INFO" in yt_names:
+    last = None
+    try:
+        async with websockets.connect(ws_url, max_size=20 * 1024 * 1024) as ws:
+            while time.time() < deadline:
+                cookies = await fetch_cookies_over_cdp(ws)
+                if is_logged_in(cookies):
+                    last = cookies
                 await asyncio.sleep(2)
-                return await fetch_cookies_over_cdp(ws)
-            await asyncio.sleep(2)
-    return None
+    except Exception:
+        pass  # Fenêtre fermée par l'utilisateur -> connexion CDP coupée
+    return last
 
 
 def main() -> int:
@@ -124,29 +124,29 @@ def main() -> int:
             find_browser_exe(),
             f"--user-data-dir={AUTH_PROFILE}",
             f"--remote-debugging-port={CDP_PORT}",
+            "--no-first-run",
+            "--no-default-browser-check",
             "--new-window",
             start_url,
         ]
     )
+    notify(
+        "Connexion YouTube",
+        "Connectez-vous ou validez le captcha dans Brave, ouvrez une vidéo, puis FERMEZ la fenêtre Brave pour enregistrer les cookies.",
+    )
     try:
-        cookies = asyncio.run(wait_for_youtube_cookies())
-        if cookies:
-            count = write_netscape_cookies(cookies, COOKIES_OUT)
-            notify(
-                "Cookies YouTube enregistrés",
-                f"Connexion réussie ({count} cookies exportés dans YouDlp Dashboard).",
-            )
-            return 0
-        notify(
-            "Connexion YouTube expirée",
-            "Temps dépassé avant la détection de la connexion.",
-        )
-        return 1
+        cookies = asyncio.run(watch_browser_cookies(time.time() + 900))
     finally:
         try:
             proc.terminate()
         except Exception:
             pass
+    if cookies:
+        count = write_netscape_cookies(cookies, COOKIES_OUT)
+        notify("Cookies YouTube enregistrés", f"Connexion réussie ({count} cookies exportés). Les téléchargements reprennent.")
+        return 0
+    notify("Connexion YouTube non détectée", "Aucune session YouTube connectée n'a été trouvée. Réessayez.")
+    return 1
 
 
 if __name__ == "__main__":

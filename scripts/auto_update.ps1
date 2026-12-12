@@ -73,6 +73,19 @@ if ((Resolve-Path $BinDir -ErrorAction SilentlyContinue).Path -ne (Resolve-Path 
     }
 }
 
+# Remplace un exe, meme s'il est en cours d'execution (renommage en .old, autorise par Windows)
+function Install-Exe($src, $dst) {
+    try { Copy-Item $src $dst -Force -ErrorAction Stop; Log "Installe: $dst"; return } catch {}
+    try {
+        $old = "$dst.old"
+        Remove-Item $old -Force -ErrorAction SilentlyContinue
+        if (Test-Path $old) { $old = "$dst.$(Get-Date -Format yyyyMMddHHmmss).old" }
+        Move-Item $dst $old -Force -ErrorAction Stop
+        Copy-Item $src $dst -Force -ErrorAction Stop
+        Log "Installe (ancien exe en cours renomme): $dst"
+    } catch { Log "Installation impossible: $dst ($_)" }
+}
+
 if ($changed -or $Force) {
     $compiler = "E:\App\All\Utilitaire\App\AutoHotkey_1.1.24.02.zip_extrait\Compiler\Ahk2Exe.exe"
     $binBase = "E:\App\All\Utilitaire\App\AutoHotkey_1.1.24.02.zip_extrait\Compiler\Unicode 64-bit.bin"
@@ -87,8 +100,9 @@ if ($changed -or $Force) {
             $tmpOut = Join-Path $env:TEMP ("youdlp_build_" + $p[1])
             Start-Process -FilePath $compiler -ArgumentList "/in `"$in`" /out `"$tmpOut`" /icon `"$icon`" /bin `"$binBase`"" -Wait -WindowStyle Hidden
             if (Test-Path $tmpOut) {
-                try { Copy-Item $tmpOut $out -Force -ErrorAction Stop; Log "Compile: $($p[1])" } catch { Log "Copie impossible (exe en cours ?) : $out" }
-                if ($p[1] -like "*Standalone*") { Copy-Item $tmpOut (Join-Path $rel "YouDlp-Dashboard.exe") -Force -ErrorAction SilentlyContinue }
+                $targets = @($out, (Join-Path $ProjectDir $p[1]))
+                if ($p[1] -like "*Standalone*") { $targets += (Join-Path $rel "YouDlp-Dashboard.exe"); $targets += (Join-Path $ProjectDir "YouDlp-Dashboard.exe") }
+                foreach ($t in $targets) { Install-Exe $tmpOut $t }
                 Remove-Item $tmpOut -Force -ErrorAction SilentlyContinue
             }
         }
