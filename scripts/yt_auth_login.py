@@ -12,7 +12,7 @@ import websockets
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 AUTH_PROFILE = ROOT_DIR / "db" / "yt_auth_profile"
-COOKIES_OUT = ROOT_DIR / "db" / "cookies.txt"
+COOKIES_OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT_DIR / "db" / "cookies.txt"
 NOTIFY_PS1 = ROOT_DIR / "scripts" / "yt_notify.ps1"
 CDP_PORT = 9229
 

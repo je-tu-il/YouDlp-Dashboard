@@ -1,4 +1,4 @@
-#NoEnv
+﻿#NoEnv
 #SingleInstance Off
 #Persistent
 SetWorkingDir %A_ScriptDir%
@@ -539,7 +539,7 @@ ProcessQueue:
 
         cookiesPath := A_ScriptDir "\db\cookies.txt"
         cookiesFlag := FileExist(cookiesPath) ? ("--cookies """ . cookiesPath . """") : ""
-        clientFlag := FileExist(cookiesPath) ? "" : "--extractor-args ""youtube:player_client=android,web"""
+        clientFlag := ""
 
         if (type = "mp3") {
             audioQual := (quality != "" && InStr(quality, "k")) ? quality : SettingAudioQuality

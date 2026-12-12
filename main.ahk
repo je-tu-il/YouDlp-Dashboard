@@ -1,4 +1,4 @@
-#NoEnv
+﻿#NoEnv
 #SingleInstance Off
 #Persistent
 SetWorkingDir %A_ScriptDir%
@@ -46,6 +46,13 @@ global CurrentDownloadTitle := ""
 global CurrentDownloadQuality := ""
 global CurrentDownloadVidID := ""
 global currentDownloadPID := 0
+global CurrentDownloadRetry := 0
+global CurrentDownloadSb := ""
+global AutoUpdatePID := 0
+global WaitingCookies := false
+global WaitingCookiesStart := 0
+global WaitingCookiesStamp := ""
+global ProjectDir := "E:\Reste\PROJET_PERSO\01_APPLICATIONS_DESKTOP\YouDlp-Dashboard"
 global StateHash := ""
 global hGui := 0
 global LastClipboardURL := ""
@@ -209,7 +216,7 @@ if (!bound) {
 ; Démarrer le worker de file d'attente
 SetTimer, ProcessQueue, 3000
 
-; Vérification hebdomadaire des mises à jour de yt-dlp
+; Mise à jour automatique silencieuse (yt-dlp + ffmpeg + recompilation) au démarrage puis chaque jour
 SetTimer, TimerWeeklyCheck, -6000
 SetTimer, TimerWeeklyCheck, 86400000
 
@@ -455,9 +462,30 @@ ProcessQueue:
             } else {
                 cleanVid := CurrentDownloadVidID ? CurrentDownloadVidID : "inconnu"
                 cleanT := CurrentDownloadTitle ? CurrentDownloadTitle : "Échec"
-                FileAppend, %cleanVid%|||%CurrentDownloadType%|||Échec du téléchargement|||%cleanT%`n, %A_ScriptDir%\db\errors.txt
-                ; Si un téléchargement échoue (ex: changement YouTube), vérifier si yt-dlp a une mise à jour disponible
-                SetTimer, AutoCheckYtDlpStartup, -100
+                errLog := A_ScriptDir "\db\last_error.txt"
+                FileRead, errTxt, %errLog%
+                if (CurrentDownloadRetry < 1) {
+                    ; 1er échec : mise à jour forcée de yt-dlp/ffmpeg puis nouvelle tentative automatique
+                    RequeueCurrent(1)
+                    RunAutoUpdate(true)
+                } else if (CurrentDownloadRetry < 2) {
+                    ; 2e échec : proposer la connexion YouTube via Brave (cookies)
+                    if (WaitingCookies) {
+                        RequeueCurrent(2)
+                    } else {
+                        MsgBox, 0x40024, YouDlp Dashboard, Le téléchargement échoue toujours malgré la mise à jour de yt-dlp.`n`n%cleanT%`n`nYouTube demande probablement une connexion.`nSe connecter à YouTube dans Brave maintenant ?`n(La fenêtre se fermera seule une fois connecté, puis le téléchargement reprendra.)
+                        IfMsgBox, Yes
+                        {
+                            RequeueCurrent(2)
+                            LaunchBraveAuth()
+                        } else {
+                            FileAppend, %cleanVid%|||%CurrentDownloadType%|||Échec du téléchargement|||%cleanT%`n, %A_ScriptDir%\db\errors.txt
+                        }
+                    }
+                } else {
+                    FileAppend, %cleanVid%|||%CurrentDownloadType%|||Échec du téléchargement|||%cleanT%`n, %A_ScriptDir%\db\errors.txt
+                    SafeTrayTip("YouDlp Dashboard", "Échec du téléchargement : " . cleanT, 4, 3)
+                }
             }
 
             UpdateStateHash()
@@ -467,6 +495,7 @@ ProcessQueue:
             CurrentDownloadTitle := ""
             CurrentDownloadQuality := ""
             CurrentDownloadVidID := ""
+            CurrentDownloadRetry := 0
         } else {
             ; En cours : on reprend la vérification dans 1.5s
             SetTimer, ProcessQueue, 1500
@@ -503,6 +532,27 @@ ProcessQueue:
         }
     }
 
+    ; 3a. Attendre la fin d'une mise à jour ou d'une connexion Brave en cours
+    if (AutoUpdatePID) {
+        Process, Exist, %AutoUpdatePID%
+        if (ErrorLevel) {
+            SetTimer, ProcessQueue, 2000
+            return
+        }
+        AutoUpdatePID := 0
+        UpdateStateHash()
+    }
+    if (WaitingCookies) {
+        cStamp := ""
+        FileGetTime, cStamp, %A_ScriptDir%\db\cookies.txt, M
+        if (cStamp != WaitingCookiesStamp || (A_TickCount - WaitingCookiesStart) > 330000) {
+            WaitingCookies := false
+        } else {
+            SetTimer, ProcessQueue, 2000
+            return
+        }
+    }
+
     ; 3. Vérifier s'il y a un élément dans la file d'attente
     if !FileExist(A_ScriptDir "\db\queue.txt") {
         SetTimer, ProcessQueue, 3000
@@ -535,6 +585,7 @@ ProcessQueue:
     title := parts.MaxIndex() >= 3 ? parts[3] : url
     quality := parts.MaxIndex() >= 4 ? parts[4] : SettingQuality
     itemSb := (parts.MaxIndex() >= 5 && parts[5] != "") ? parts[5] : SettingSponsorBlock
+    itemRetry := (parts.MaxIndex() >= 6 && parts[6] != "") ? parts[6] + 0 : 0
 
     if (url != "") {
         ; Récupération du titre réel si générique ou absent
@@ -563,6 +614,8 @@ ProcessQueue:
         CurrentDownloadTitle := title
         CurrentDownloadQuality := quality
         CurrentDownloadVidID := ExtractVideoID(url)
+        CurrentDownloadRetry := itemRetry
+        CurrentDownloadSb := itemSb
 
         histFile := A_ScriptDir "\db\history.txt"
         UpdateStateHash()
@@ -586,7 +639,7 @@ ProcessQueue:
 
         cookiesPath := A_ScriptDir "\db\cookies.txt"
         cookiesFlag := FileExist(cookiesPath) ? ("--cookies """ . cookiesPath . """") : ""
-        clientFlag := FileExist(cookiesPath) ? "" : "--extractor-args ""youtube:player_client=android,web"""
+        clientFlag := ""
 
         if (type = "mp3") {
             audioQual := (quality != "" && InStr(quality, "k")) ? quality : SettingAudioQuality
@@ -607,7 +660,8 @@ ProcessQueue:
         }
 
         DetectHiddenWindows, On
-        Run, "%YtDlpExe%" %cmdArgs%, %A_ScriptDir%, Hide UseErrorLevel, currentDownloadPID
+        errFile := A_ScriptDir "\db\last_error.txt"
+        Run, %ComSpec% /c ""%YtDlpExe%" %cmdArgs% 2> "%errFile%"", %A_ScriptDir%, Hide UseErrorLevel, currentDownloadPID
     }
 
     SetTimer, ProcessQueue, 2000
@@ -844,7 +898,7 @@ class HttpServer extends SocketTCP {
                     len := StrPut(json, "UTF-8") - 1
                     this.SendText("HTTP/1.1 200 OK`r`nConnection: close`r`nCache-Control: no-store, no-cache, must-revalidate, max-age=0`r`nContent-Type: application/json; charset=UTF-8`r`nContent-Length: " len "`r`n`r`n" json)
                 } else if (path = "/auth-youtube") {
-                    Run, python "%A_ScriptDir%\scripts\yt_auth_login.py", %A_ScriptDir%, Hide
+                    LaunchBraveAuth()
                     html := "<!DOCTYPE html><html><head><meta charset='utf-8'><title>YouDlp Dashboard - Connexion YouTube</title></head><body style='font-family:sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'><div style='text-align:center'><h2>Connexion YouTube lancée</h2><p>Connectez-vous dans la fenêtre Brave Portable qui vient de s'ouvrir. Cet onglet va se fermer...</p></div><script>setTimeout(function(){window.close();},1800);</script></body></html>"
                     len := StrPut(html, "UTF-8") - 1
                     this.SendText("HTTP/1.1 200 OK`r`nConnection: close`r`nContent-Type: text/html; charset=UTF-8`r`nContent-Length: " len "`r`n`r`n" html)
@@ -1184,6 +1238,24 @@ class HttpServer extends SocketTCP {
                         FileDelete, %A_ScriptDir%\db\queue.txt
                         if (newQueue != "")
                             FileAppend, %newQueue%, %A_ScriptDir%\db\queue.txt
+                    } else if (action = "retry_all_errors") {
+                        requeueAll := ""
+                        seenIds := {}
+                        Loop, Read, %A_ScriptDir%\db\errors.txt
+                        {
+                            if (Trim(A_LoopReadLine) = "")
+                                continue
+                            parts := StrSplit(A_LoopReadLine, "|||")
+                            eId := Trim(parts[1], " `t" . Chr(0xFEFF))
+                            if (eId = "" || eId = "inconnu" || seenIds.HasKey(eId . parts[2]))
+                                continue
+                            seenIds[eId . parts[2]] := 1
+                            eTitle := parts.MaxIndex() >= 4 ? StrReplace(parts[4], "|", "-") : "Erreur"
+                            requeueAll .= "https://www.youtube.com/watch?v=" . eId . "|" . parts[2] . "|" . eTitle . "`n"
+                        }
+                        FileDelete, %A_ScriptDir%\db\errors.txt
+                        if (requeueAll != "")
+                            FileAppend, %requeueAll%, %A_ScriptDir%\db\queue.txt
                     } else if (action = "retry_error" && target != "") {
                         newErrors := ""
                         requeueUrl := ""
@@ -1210,7 +1282,7 @@ class HttpServer extends SocketTCP {
                     } else if (action = "update_ytdlp" || action = "check_update") {
                         SetTimer, AsyncManualUpdateYtDlp, -50
                     } else if (action = "youtube_auth") {
-                        Run, python "%A_ScriptDir%\scripts\yt_auth_login.py", %A_ScriptDir%, Hide
+                        LaunchBraveAuth()
                     }
 
                     UpdateStateHash()
@@ -1353,14 +1425,81 @@ return
 
 AutoCheckYtDlpStartup:
 TimerWeeklyCheck:
-    CheckWeeklyYtDlpUpdate(false)
+    RunAutoUpdate(false)
 return
 
 AsyncManualUpdateYtDlp:
 AsyncUpdateYtDlp:
 MenuUpdateYtDlp:
-    CheckWeeklyYtDlpUpdate(true)
+    RunAutoUpdate(true)
 return
+
+ResolveScript(rel) {
+    global ProjectDir
+    if FileExist(A_ScriptDir "\" rel)
+        return A_ScriptDir "\" rel
+    if FileExist(ProjectDir "\" rel)
+        return ProjectDir "\" rel
+    return ""
+}
+
+; Lance la mise à jour silencieuse (yt-dlp nightly + ffmpeg + recompilation) en arrière-plan
+RunAutoUpdate(force:=false) {
+    global AutoUpdatePID, BinDir, ProjectDir, SettingLastUpdateCheck
+    if (AutoUpdatePID) {
+        Process, Exist, %AutoUpdatePID%
+        if (ErrorLevel)
+            return
+    }
+    todayStr := SubStr(A_Now, 1, 8)
+    if (!force && SettingLastUpdateCheck = todayStr)
+        return
+    ps1 := ResolveScript("scripts\auto_update.ps1")
+    if (ps1 = "")
+        return
+    SplitPath, ps1, , sDir
+    SplitPath, sDir, , projRoot
+    SettingLastUpdateCheck := todayStr
+    IniWrite, %todayStr%, %A_ScriptDir%\db\settings.ini, General, LastUpdateCheck
+    forceArg := force ? " -Force" : ""
+    Run, powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%ps1%" -BinDir "%BinDir%" -ProjectDir "%projRoot%"%forceArg%, %projRoot%, Hide UseErrorLevel, AutoUpdatePID
+    UpdateStateHash()
+}
+
+; Ouvre Brave sur YouTube et exporte les cookies dans db\cookies.txt de cette instance
+LaunchBraveAuth() {
+    global WaitingCookies, WaitingCookiesStart, WaitingCookiesStamp
+    py := ResolveScript("scripts\yt_auth_login.py")
+    if (py = "") {
+        MsgBox, 16, YouDlp Dashboard, Script de connexion introuvable (scripts\yt_auth_login.py).
+        return
+    }
+    cookiesOut := A_ScriptDir "\db\cookies.txt"
+    WaitingCookiesStamp := ""
+    FileGetTime, WaitingCookiesStamp, %cookiesOut%, M
+    WaitingCookiesStart := A_TickCount
+    WaitingCookies := true
+    Run, python "%py%" "%cookiesOut%", %A_ScriptDir%, Hide UseErrorLevel
+    if (ErrorLevel) {
+        Run, pythonw "%py%" "%cookiesOut%", %A_ScriptDir%, Hide UseErrorLevel
+        if (ErrorLevel) {
+            WaitingCookies := false
+            MsgBox, 16, YouDlp Dashboard, Impossible de lancer Python pour la connexion Brave.
+        }
+    }
+}
+
+; Remet l'élément courant en tête de file avec un compteur de tentatives
+RequeueCurrent(retry) {
+    global CurrentDownloadURL, CurrentDownloadType, CurrentDownloadTitle, CurrentDownloadQuality, CurrentDownloadSb
+    qFile := A_ScriptDir "\db\queue.txt"
+    rest := ""
+    if FileExist(qFile)
+        FileRead, rest, %qFile%
+    FileDelete, %qFile%
+    t := StrReplace(CurrentDownloadTitle, "|", "-")
+    FileAppend, %CurrentDownloadURL%|%CurrentDownloadType%|%t%|%CurrentDownloadQuality%|%CurrentDownloadSb%|%retry%`n%rest%, %qFile%
+}
 
 CheckWeeklyYtDlpUpdate(manual:=false) {
     global SettingLastUpdateCheck, YtDlpExe
