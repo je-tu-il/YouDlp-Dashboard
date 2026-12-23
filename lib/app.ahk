@@ -422,7 +422,7 @@ Api_State() {
     if (Job.active) {
         it := Job.item
         j .= "{" JS("key", it.key) "," JS("id", it.id) "," JS("url", it.url) "," JS("title", it.title) "," JS("type", it.type) "," JS("quality", it.quality)
-            . "," JN("percent", Round(Job.percent, 1)) "," JS("speed", Job.speed) "," JS("eta", Job.eta) "," JS("size", Job.size) "," JS("stage", Job.stage) "}"
+            . "," JN("percent", Round(Job.percent, 1)) "," JS("speed", Job.speed) "," JS("eta", Job.eta) "," JN("etaSec", Round(Job.etaSec, 1)) "," JS("size", Job.size) "," JS("stage", Job.stage) "}"
     } else
         j .= "null"
     j .= ",""queue"":["

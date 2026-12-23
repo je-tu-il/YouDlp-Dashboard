@@ -223,6 +223,41 @@ class Real(unittest.TestCase):
     @classmethod
     def tearDownClass(cls): cls.srv.shutdown(); cls.srv.server_close(); cls.a.close()
 
+    def test_progress_is_smooth_and_covers_conversion(self):
+        """Débit bridé avec une coupure au milieu : la barre avance toujours, ne recule jamais, et inclut la conversion."""
+        src = self.src / "long.m4a"
+        subprocess.run([ROOT / "bin/ffmpeg.exe", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=d=600:c=pink", "-c:a", "aac", "-b:a", "64k", src], check=True)
+        data = src.read_bytes()
+        class Slow(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_HEAD(self): self.head()
+            def head(self): self.send_response(200); self.send_header("Content-Type", "audio/mp4"); self.send_header("Content-Length", str(len(data))); self.end_headers()
+            def do_GET(self):
+                if self.path == "/page":  # comme YouTube, la page annonce la durée
+                    page = json.dumps({"@context": "https://schema.org", "@type": "VideoObject", "name": "Long", "duration": "PT600S", "contentUrl": f"http://{self.headers['Host']}/long.m4a"})
+                    page = f'<html><head><title>Long</title><script type="application/ld+json">{page}</script></head></html>'.encode()
+                    self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(page))); self.end_headers(); self.wfile.write(page); return
+                self.head(); n = len(data) // 40
+                try:
+                    for i in range(0, len(data), n):
+                        self.wfile.write(data[i:i + n]); time.sleep(3 if i == n * 20 else .12)
+                except OSError: pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.a.add({"url": f"http://127.0.0.1:{srv.server_port}/page", "type": "mp3", "quality": "192k"})
+        seen, t0 = [], time.time()
+        self.a.until(lambda: self.a.get("/api/state")["job"])
+        while time.time() - t0 < 90:
+            j = self.a.get("/api/state")["job"]
+            if not j: break
+            seen.append((round(time.time() - t0, 1), j["percent"], j["stage"], j["etaSec"])); time.sleep(.3)
+        srv.shutdown(); srv.server_close()
+        if os.environ.get("YOUDLP_TRACE"): print(*seen, sep="\n")
+        pc = [x[1] for x in seen]; stages = {x[2] for x in seen}
+        self.assertEqual(pc, sorted(pc), "la barre a reculé")
+        self.assertLess(max(b - a for a, b in zip(pc, pc[1:])), 25, "saut trop brusque")
+        self.assertIn("Conversion MP3", stages); self.assertTrue(any(x[3] > 0 for x in seen))
+        self.assertGreater(pc[-1], 80); self.assertFalse(self.a.get("/api/state")["errors"])
+
     def test_mp4_then_mp3(self):
         self.assertEqual(self.a.add({"url": self.url + "clip.mp4", "type": "mp4"}, {"url": self.url + "autre.mp4", "type": "mp3", "quality": "128k"})["added"], 2)
         s = self.a.idle(); self.assertEqual(s["errors"], [])

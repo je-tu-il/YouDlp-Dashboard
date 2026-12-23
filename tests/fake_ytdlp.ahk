@@ -28,7 +28,7 @@ if (InStr(url, "PRIVATEVID1")) {
 }
 if (InStr(url, "SLOWSLOWSL1")) {
     Loop, 100 {
-        out.Write("PROG| " A_Index ".0%|1.50MiB/s|00:10|20.00MiB|NA|avc1|none`n"), out.__Handle
+        out.Write("PROG| " A_Index ".0%|1.50MiB/s|00:10|20.00MiB|NA|avc1|none|" A_Index * 209715 "|20971520|NA|137`n"), out.__Handle
         out.Read(0)
         Sleep, 200
     }

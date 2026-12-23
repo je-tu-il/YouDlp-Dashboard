@@ -1,4 +1,12 @@
 ========================================================
+--- VERSION 2.1.0 (2026-12-23) : BARRE DE PROGRESSION ---
+========================================================
+[x] Une seule barre pour tout : préparation, vidéo, son, conversion MP3 / assemblage, coupe des sponsors.
+[x] Temps restant calculé sur le débit réel et sur la vitesse de conversion de ce PC (retenue d'une fois à l'autre).
+[x] Elle avance en continu, ralentit si la connexion cale, ne recule jamais, et repart d'où elle était après une erreur.
+[ ] A FAIRE de ton côté : quitter YouDlp (icône près de l'horloge) et relancer YouDlp-Dashboard.exe.
+
+========================================================
 --- VERSION 2.0.0 (2026-12-23) ---
 ========================================================
 [x] Dashboard refait, 5 thèmes, 6 couleurs, lecteur vidéo et MP3 avec reprise de la position.
