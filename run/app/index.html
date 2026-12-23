@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="system" data-accent="coral">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouDlp</title>
+<link rel="icon" href="/icon.png">
+<link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script>
+  // Applique le thème avant le premier affichage
+  try { const t = JSON.parse(localStorage.getItem('youdlp_look') || '{}'); if (t.theme) document.documentElement.dataset.theme = t.theme; if (t.accent) document.documentElement.dataset.accent = t.accent; } catch (e) {}
+</script>
+</head>
+<body>
+<nav class="side" aria-label="Navigation">
+  <div class="brand"><img src="/icon.png" alt="" width="30" height="30"><span>YouDlp</span></div>
+  <a href="#bibliotheque" data-nav="bibliotheque"><svg><use href="#i-grid"/></svg><span>Bibliothèque</span></a>
+  <a href="#telechargements" data-nav="telechargements"><svg><use href="#i-down"/></svg><span>Téléchargements</span><b class="count" id="nav-dl" hidden></b></a>
+  <a href="#historique" data-nav="historique"><svg><use href="#i-clock"/></svg><span>Historique</span></a>
+  <a href="#reglages" data-nav="reglages"><svg><use href="#i-gear"/></svg><span>Réglages</span><b class="count" id="nav-set" hidden></b></a>
+  <button class="mini" id="mini-job" data-act="go" data-to="telechargements" hidden></button>
+</nav>
+
+<main>
+  <div id="notices"></div>
+  <form class="add" id="add-form">
+    <svg><use href="#i-link"/></svg>
+    <textarea id="add-input" rows="1" aria-label="Liens à télécharger" placeholder="Colle un ou plusieurs liens YouTube, ou une playlist" spellcheck="false"></textarea>
+    <button class="btn primary" type="submit">Ajouter</button>
+  </form>
+  <section id="view" tabindex="-1"></section>
+</main>
+
+<div class="bar" id="audio-bar" hidden>
+  <button class="cover" data-act="audio-reveal" aria-label="Voir dans la bibliothèque"><img id="ab-cover" alt=""></button>
+  <div class="ab-text"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
+  <div class="ab-ctl">
+    <button class="ico" data-act="a-prev" aria-label="Précédent"><svg><use href="#i-prev"/></svg></button>
+    <button class="ico" data-act="a-back" aria-label="Reculer de 15 secondes"><svg><use href="#i-back"/></svg></button>
+    <button class="ico play" data-act="a-toggle" aria-label="Lecture ou pause"><svg><use id="ab-play" href="#i-play"/></svg></button>
+    <button class="ico" data-act="a-fwd" aria-label="Avancer de 15 secondes"><svg><use href="#i-fwd"/></svg></button>
+    <button class="ico" data-act="a-next" aria-label="Suivant"><svg><use href="#i-next"/></svg></button>
+  </div>
+  <div class="ab-seek"><span id="ab-now">0:00</span><input type="range" id="ab-range" min="0" max="1000" value="0" aria-label="Position"><span id="ab-dur">0:00</span></div>
+  <button class="speed" data-act="speed" data-for="audio">1×</button>
+  <input type="range" class="vol" id="ab-vol" min="0" max="100" value="100" aria-label="Volume">
+  <button class="ico" data-act="a-close" aria-label="Fermer le lecteur"><svg><use href="#i-x"/></svg></button>
+  <audio id="audio" preload="metadata"></audio>
+</div>
+
+<dialog id="player" aria-label="Lecteur vidéo">
+  <header><div><strong id="pl-title"></strong><span id="pl-sub"></span></div><button class="ico" data-act="close-dialog" aria-label="Fermer"><svg><use href="#i-x"/></svg></button></header>
+  <div class="screen"><video id="video" controls playsinline></video><div class="resume" id="pl-resume" hidden></div><div class="broken" id="pl-broken" hidden><p>Le navigateur ne sait pas lire ce format.</p><button class="btn primary" data-act="pl-external">Ouvrir avec le lecteur de Windows</button></div></div>
+  <footer>
+    <button class="btn" data-act="v-prev"><svg><use href="#i-prev"/></svg>Précédente</button>
+    <button class="btn" data-act="v-next">Suivante<svg><use href="#i-next"/></svg></button>
+    <span class="grow"></span>
+    <button class="btn speed" data-act="speed" data-for="video">1×</button>
+    <button class="btn" data-act="v-pip" id="v-pip">Image dans l'image</button>
+    <button class="btn" data-act="pl-external">Lecteur Windows</button>
+    <button class="btn" data-act="pl-folder">Dossier</button>
+  </footer>
+</dialog>
+
+<dialog id="composer" aria-label="Ajouter des téléchargements"></dialog>
+<dialog id="confirm" aria-label="Confirmation"></dialog>
+<div class="menu" id="menu" role="menu" hidden></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+
+<svg hidden><defs>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.700l1-1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 4 2.5 5.1 5.5.8-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.8z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12" stroke-width="3"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6v12l-9-6zM6 6v12" fill="currentColor"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6v12l9-6zM18 6v12" fill="currentColor"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M5 5v5h5M5.5 10a7.5 7.5 0 1 1-1 4"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M19 5v5h-5M18.5 10a7.5 7.5 0 1 0 1 4"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+</defs></svg>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -46,8 +46,6 @@ pause
 exit /b 1
 
 :RUN_AHK
-echo [*] Ouverture automatique du navigateur : http://localhost:65432...
-start "" cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:65432"
 echo [*] Lancement de main.ahk...
-start "" "%AHK_BIN%" "%~dp0main.ahk"
+start "" "%AHK_BIN%" "%~dp0main.ahk" --open
 exit /b 0

@@ -1,0 +1,26 @@
+========================================================
+--- VERSION 2.0.0 (2026-12-23) ---
+========================================================
+[x] Dashboard refait, 5 thèmes, 6 couleurs, lecteur vidéo et MP3 avec reprise de la position.
+[x] Encart refait : un lien, plusieurs liens, playlist, vidéo dans une playlist.
+[x] Doublons ignorés avant yt-dlp.
+[x] Mises à jour quotidiennes de yt-dlp, ffmpeg et de l'application, sur tous les PC.
+[x] Lancement au démarrage de Windows dans les réglages.
+[ ] A FAIRE de ton côté : quitter l'ancienne version (icône près de l'horloge) et relancer YouDlp-Dashboard.exe.
+
+========================================================
+--- MISE A JOUR 2026-12-16 : LAG + POPUP ---
+========================================================
+[x] LAG (cause principale) : pendant un téléchargement, la page re-scannait les dossiers MP4/MP3 et
+    re-dessinait toutes les cartes toutes les 1,5 s. Maintenant :
+    - le polling ne met à jour que la barre de progression (requête /api/data légère) ;
+    - le rechargement complet ne se fait que quand l'état change vraiment (hash) ;
+    - /api/library est mis en cache côté serveur (invalidé à chaque changement d'état, 60 s max).
+[x] LAG popup : le titre de la vidéo était récupéré en requête BLOQUANTE (jusqu'à ~4 s de gel de
+    toute l'appli). Titre + miniature sont maintenant chargés en asynchrone.
+[x] Nouvelle popup presse-papiers : fini le carré en haut de l'écran. Carte sombre arrondie avec ombre,
+    apparition glissée en bas à droite (comme une notification), miniature YouTube, titre en gras,
+    liseré rouge, deux boutons pilules MP4 / MP3, raccourcis ← → ↓ Échap inchangés.
+    Placement corrigé pour les écrans à zoom Windows 125/150 %.
+[x] Appliqué à main.ahk ET main_lite.ahk (syntaxe vérifiée avec AutoHotkey 1.1).
+[x] Exe régénérés (version 2.0.0).

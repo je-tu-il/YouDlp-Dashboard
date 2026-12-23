@@ -1,94 +1,51 @@
 name: Build & Release YouDlp Dashboard
 
+# Chaque push compile et vérifie les exe. Une release n'est publiée que si la version
+# de lib/version.ahk n'existe pas encore : une version publiée n'est jamais réécrite.
 on:
   push:
     branches: [ main, master ]
-    tags: [ 'v*' ]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+
 jobs:
   build-windows:
-    name: 🪟 Build Windows Binaries
     runs-on: windows-latest
-
+    timeout-minutes: 30
     steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: ⚙️ Install AutoHotkey v1 with Compiler
+      - name: Installer AutoHotkey v1.1
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://github.com/Lexikos/AutoHotkey_L/releases/download/v1.1.37.02/AutoHotkey_1.1.37.02_setup.exe" -OutFile "ahk_setup.exe"
-          Start-Process -FilePath ".\ahk_setup.exe" -ArgumentList "/S" -Wait
-          if (-not (Test-Path "C:\Program Files\AutoHotkey\Compiler\Ahk2Exe.exe")) {
-            throw "Ahk2Exe.exe was not installed"
-          }
+          Invoke-WebRequest "https://github.com/AutoHotkey/AutoHotkey/releases/download/v1.1.37.02/AutoHotkey_1.1.37.02_setup.exe" -OutFile "$env:RUNNER_TEMP\ahk.exe"
+          Start-Process "$env:RUNNER_TEMP\ahk.exe" -ArgumentList "/S" -Wait
 
-      - name: 📥 Download dependencies (yt-dlp & ffmpeg)
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path "bin" -Force | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "bin\yt-dlp.exe"
-          
-          # Download portable ffmpeg
-          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile "ffmpeg.zip"
-          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_extracted"
-          $ffmpegExe = Get-ChildItem -Path "ffmpeg_extracted" -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
-          Copy-Item -Path $ffmpegExe.FullName -Destination "bin\ffmpeg.exe"
+      - name: Compiler et vérifier les exe
+        shell: powershell
+        run: .\scripts\compile.ps1 -Refresh
 
-      - name: 🔨 Compile YouDlp-Dashboard Binaries
-        shell: cmd
-        run: |
-          set "COMPILER=C:\Program Files\AutoHotkey\Compiler\Ahk2Exe.exe"
-          set "BIN_BASE=C:\Program Files\AutoHotkey\Compiler\Unicode 64-bit.bin"
-          
-          if not exist Release mkdir Release
-          
-          echo Compiling Lite version...
-          "%COMPILER%" /in "%CD%\main_lite.ahk" /out "%CD%\Release\YouDlp-Dashboard-Lite.exe" /icon "%CD%\a.ico" /bin "%BIN_BASE%"
-          
-          echo Compiling Standalone version...
-          "%COMPILER%" /in "%CD%\main.ahk" /out "%CD%\Release\YouDlp-Dashboard-Standalone.exe" /icon "%CD%\a.ico" /bin "%BIN_BASE%"
-
-      - name: 📦 Package Full Standalone Zip
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "Release\YouDlp-Dashboard-Standalone.exe", "Release\YouDlp-Dashboard-Lite.exe", "www", "a.ico", "README.md", "LICENSE" -DestinationPath "Release\YouDlp-Dashboard-Full-Windows.zip"
-
-      - name: 🏷️ Determine Tag
-        id: vars
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_REF -like "refs/tags/*") {
-            $tag = $env:GITHUB_REF -replace "refs/tags/", ""
-          } else {
-            $tag = "v1.1.2"
-          }
-          echo "tag=$tag" >> $env:GITHUB_OUTPUT
-
-      - name: 🚀 Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.vars.outputs.tag }}
-          name: "YouDlp Dashboard ${{ steps.vars.outputs.tag }}"
-          body: |
-            ## 🎬 Livrables YouDlp Dashboard ${{ steps.vars.outputs.tag }}
+          name: YouDlp-Dashboard
+          path: Release/*.exe
+          retention-days: 7
 
-            Tableau de bord de téléchargement vidéo haute performance propulsé par `yt-dlp` et interface Web ultra-légère.
-
-            ### 📦 Fichiers disponibles :
-            - 🌟 **`YouDlp-Dashboard-Standalone.exe`** : Exécutable 100% autonome avec `yt-dlp` et `ffmpeg` embarqués (aucune configuration requise, lancez et profitez).
-            - ⚡ **`YouDlp-Dashboard-Lite.exe`** (~1.5 Mo) : Version ultra-légère qui s'appuie sur le `yt-dlp` et `ffmpeg` de votre système (`PATH`).
-            - 🗜️ **`YouDlp-Dashboard-Full-Windows.zip`** : Archive complète contenant tous les exécutables, icône et ressources web.
-          files: |
-            Release/YouDlp-Dashboard-Standalone.exe
-            Release/YouDlp-Dashboard-Lite.exe
-            Release/YouDlp-Dashboard-Full-Windows.zip
-          draft: false
-          prerelease: false
+      - name: Publier si la version est nouvelle
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ((Get-Content lib\version.ahk -Raw) -notmatch 'APP_VERSION := "(\d+\.\d+\.\d+)"') { throw "Version illisible" }
+          $tag = "v" + $Matches[1]
+          $tags = gh release list --limit 100 --json tagName --jq ".[].tagName"
+          if ($LASTEXITCODE) { throw "Liste des releases illisible" }
+          if ($tags -contains $tag) { Write-Host "$tag existe déjà : rien à publier"; exit 0 }
+          gh release create $tag Release\YouDlp-Dashboard-Standalone.exe Release\YouDlp-Dashboard-Lite.exe --target $env:GITHUB_SHA --title "YouDlp Dashboard $tag" --notes-file Release\NOTES.md

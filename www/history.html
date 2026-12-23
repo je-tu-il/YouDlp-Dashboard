@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr" data-theme="dark" data-accent="blue">
 <head>
     <meta charset="UTF-8">
@@ -2451,9 +2451,12 @@
             try {
                 const res = await fetch('/api/status?t=' + Date.now());
                 const data = await res.json();
-                if (data.hash !== lastHash || activeDownloadURL !== '') {
+                if (data.hash !== lastHash) {
                     lastHash = data.hash;
                     await loadData(false);
+                } else if (activeDownloadURL !== '') {
+                    // Pendant un téléchargement : seulement la progression (pas de re-scan disque ni de re-rendu complet)
+                    await refreshLiveProgress();
                 }
             } catch (e) {}
         }
@@ -2470,6 +2473,28 @@
             } catch (e) {
                 console.error("Erreur chargement bibliothèque locale :", e);
             }
+        }
+
+        // Mise à jour légère de la barre de progression du téléchargement actif
+        let pollBusy = false;
+        async function refreshLiveProgress() {
+            if (pollBusy) return;
+            pollBusy = true;
+            try {
+                const res = await fetch('/api/data?t=' + Date.now(), { cache: 'no-store' });
+                const data = await res.json();
+                const current = data.find(i => i.statut === 'En cours');
+                if (!current || current.url !== activeDownloadURL) {
+                    pollBusy = false;
+                    return loadData(false);
+                }
+                const percentStr = current.percent || '0%';
+                document.getElementById('live-percent').innerText = percentStr;
+                document.getElementById('live-speed').innerText = current.speed ? `⚡ ${current.speed}` : '-- MiB/s';
+                document.getElementById('live-eta').innerText = current.eta ? `⏱️ Restant: ${current.eta}` : 'ETA: --';
+                document.getElementById('live-progress-bar').style.width = (parseFloat(percentStr.replace('%', '')) || 0) + '%';
+            } catch (e) {}
+            pollBusy = false;
         }
 
         // Chargement des données complètes
