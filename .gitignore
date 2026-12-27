@@ -1,6 +1,8 @@
 /db/
 /thumbnails/
 /bin/
+/tmp/
+/run/
 *.exe
 *.lnk
 Release/*.exe

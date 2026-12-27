@@ -109,6 +109,7 @@ return
 ^!h::Open_Dashboard()
 
 Daily_First() {
+    WorkDir_Clean()
     Upd_Daily()
 }
 

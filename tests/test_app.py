@@ -258,6 +258,32 @@ class Real(unittest.TestCase):
         self.assertIn("Conversion MP3", stages); self.assertTrue(any(x[3] > 0 for x in seen))
         self.assertGreater(pc[-1], 80); self.assertFalse(self.a.get("/api/state")["errors"])
 
+    def test_locked_partial_file_is_not_fatal(self):
+        """Syncthing ou un antivirus lit le gros fichier partiel : yt-dlp ne peut pas le renommer tout de suite."""
+        a = App(real=True); held = []
+        try:
+            data = (self.src / "clip.mp4").read_bytes()
+            class Slow(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *x): pass
+                def do_HEAD(self): self.send_response(200); self.send_header("Content-Type", "video/mp4"); self.send_header("Content-Length", str(len(data))); self.end_headers()
+                def do_GET(self):
+                    self.do_HEAD(); n = len(data) // 10 + 1
+                    try:
+                        for i in range(0, len(data), n): self.wfile.write(data[i:i + n]); time.sleep(.3)
+                    except OSError: pass
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow); threading.Thread(target=srv.serve_forever, daemon=True).start()
+            a.add({"url": f"http://127.0.0.1:{srv.server_port}/gros.mp4", "type": "mp4"})
+            part = a.until(lambda: next(a.data.glob("tmp/*.part"), None), 20)
+            self.assertEqual(list(a.mp4.iterdir()), [], "le fichier partiel ne doit pas être dans le dossier final")
+            held.append(open(part, "rb")); time.sleep(8)  # sans partage de suppression, comme Syncthing
+            self.assertTrue(part.exists()); held.pop().close()
+            s = a.idle(); self.assertEqual(s["errors"], [])
+            self.assertEqual((a.mp4 / "gros.mp4").read_bytes(), data); self.assertEqual(list(a.data.glob("tmp/*")), [])
+            srv.shutdown(); srv.server_close()
+        finally:
+            for f in held: f.close()
+            a.close()
+
     def test_mp4_then_mp3(self):
         self.assertEqual(self.a.add({"url": self.url + "clip.mp4", "type": "mp4"}, {"url": self.url + "autre.mp4", "type": "mp3", "quality": "128k"})["added"], 2)
         s = self.a.idle(); self.assertEqual(s["errors"], [])

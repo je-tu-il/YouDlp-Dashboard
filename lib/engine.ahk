@@ -181,7 +181,7 @@ Job_Start() {
         return
     }
     WriteFile(DataDir "\db\current.txt", Item_Line(it))
-    dir := OutDir(it.type), base := DataDir "\run\job_" A_TickCount
+    dir := OutDir(it.type), work := WorkDir(dir), base := DataDir "\run\job_" A_TickCount
     WriteFile(base ".urls", it.url "`n")
 
     ; Deux vidéos différentes au titre identique : l'identifiant évite l'écrasement
@@ -207,7 +207,7 @@ Job_Start() {
         c .= "--no-continue`n"
     if (it.force)
         c .= "--force-overwrites`n"
-    c .= "-P " Q("home:" dir) "`n-o " Q(name) "`n--no-playlist`n--retries 10`n--fragment-retries 10`n--newline`n--progress`n--progress-delta 0.4`n"
+    c .= "-P " Q("home:" dir) "`n-P " Q("temp:" work) "`n--file-access-retries 40`n--retry-sleep " Q("file_access:linear=0.5:3:0.5") "`n-o " Q(name) "`n--no-playlist`n--retries 10`n--fragment-retries 10`n--newline`n--progress`n--progress-delta 0.4`n"
     c .= "--progress-template " Q("download:PROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|%(info.vcodec)s|%(info.acodec)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(info.format_id)s") "`n"
     c .= "--progress-template " Q("postprocess:POST|%(progress.postprocessor)s|%(progress.status)s") "`n"
     c .= "--print-to-file " Q("after_move:%(.{id,title,duration,uploader,filepath})j") " " Q(StrReplace(base ".json", "%", "%%")) "`n"
@@ -215,7 +215,7 @@ Job_Start() {
     c .= "--print-to-file " Q("before_dl:%(duration)s|%(requested_formats.0.filesize,requested_formats.0.filesize_approx,filesize,filesize_approx)s|%(requested_formats.1.filesize,requested_formats.1.filesize_approx)s|%(filename)s") " " Q(StrReplace(base ".info", "%", "%%")) "`n"
     c .= "--batch-file " Q(base ".urls") "`n"
 
-    Job := {active: true, item: it, run: base, percent: Num(it.pct), speed: "", eta: "", etaSec: 0, size: "", stage: it.retry ? "Reprise" : "Préparation", started: A_TickCount
+    Job := {active: true, item: it, run: base, work: work, percent: Num(it.pct), speed: "", eta: "", etaSec: 0, size: "", stage: it.retry ? "Reprise" : "Préparation", started: A_TickCount
         , tick: A_TickCount, phase: "prep", phaseAt: A_TickCount, streams: {}, bytes: 0, rate: 0, bytesAt: A_TickCount, conv: ConvKind(it)}
     Job.proc := Yt_Run(base, c)
     WriteFile(DataDir "\run\job.pid", Job.proc.pid "|" Proc_Born(Job.proc.pid))
@@ -241,6 +241,59 @@ PathDir(p) {
     return d
 }
 
+; Dossier de travail : le dossier final peut être surveillé (Syncthing, OneDrive...) et un gros fichier partiel
+; y serait lu, donc verrouillé, au moment où yt-dlp le renomme. Même disque que la destination : le
+; déplacement final est instantané.
+WorkDir(out) {
+    if (SubStr(DataDir, 1, 2) != SubStr(out, 1, 2)) {
+        w := RTrim(PathDir(RTrim(out, "\")), "\") "\.youdlp-tmp"
+        FileCreateDir, %w%
+        if (!ErrorLevel) {
+            FileSetAttrib, +H, %w%, 2
+            return w
+        }
+    }
+    w := DataDir "\tmp"
+    FileCreateDir, %w%
+    return w
+}
+
+; Restes de téléchargements abandonnés depuis plus d'une semaine
+WorkDir_Clean() {
+    for i, type in ["mp4", "mp3"] {
+        w := WorkDir(OutDir(type))
+        Loop, Files, %w%\*.*
+        {
+            age := A_Now
+            EnvSub, age, %A_LoopFileTimeModified%, Days
+            if (age > 7)
+                FileDelete, %A_LoopFileLongPath%
+        }
+    }
+}
+
+; Assembler image et son demande la place du fichier une seconde fois. Mieux vaut le dire tout de suite
+; qu'après des gigaoctets. Renvoie le message d'erreur, ou "" si tout va bien.
+Disk_Short() {
+    total := Job.info.a + Job.info.b
+    if (!total)
+        return ""
+    have := 0, w := Job.work
+    SplitPath, % Job.info.file,,,, name
+    Loop, Files, %w%\*.*
+        if (InStr(A_LoopFileName, name ".") = 1)
+            have += A_LoopFileSize
+    need := total * (Job.item.type = "mp3" ? 1.3 : 2) - have + 200000000
+    free := 0
+    if (!DllCall("GetDiskFreeSpaceEx", "Str", w, "Int64*", free, "Ptr", 0, "Ptr", 0) || free >= need)
+        return ""
+    return "Pas assez de place sur " SubStr(w, 1, 2) " : il faut " FrGo(need) ", il reste " FrGo(free) "."
+}
+
+FrGo(b) {
+    return StrReplace(Round(b / 1073741824, 1), ".", ",") " Go"
+}
+
 ; --- Barre de progression --------------------------------------------------------------------
 ; La barre mesure du TEMPS, pas des octets : préparation + téléchargement + conversion. À chaque passage on
 ; estime le temps restant, et la barre avance de sa part de ce temps. Elle ne recule jamais ; si le débit
@@ -264,6 +317,11 @@ Job_Read(now) {
     if (!IsObject(Job.info) && (txt := Trim(ReadFile(Job.run ".info"), " `r`n`t")) != "") {
         p := StrSplit(txt, "|")
         Job.info := {dur: Num(p[1]), a: Num(p[2]), b: Num(p[3]), file: p[4]}
+        if ((short := Disk_Short()) != "") {
+            Job.fail := {kind: "disk", text: short}
+            Proc_Kill(Job.proc)
+            return
+        }
     }
     f := FileOpen(Job.run ".out", "r", "UTF-8")
     if (!IsObject(f))
@@ -352,7 +410,7 @@ Job_Left(now) {
         if (rate <= 0)
             rate := Rate_Get("speed", 3000000)
         left := b.total > b.done ? (b.total - b.done) / rate : 0
-        return (left > 7200 ? 7200 : left) + Conv_Time(Job.conv)
+        return (left > 172800 ? 172800 : left) + Conv_Time(Job.conv)
     }
     if (Job.phase = "end")
         return 0.5
@@ -400,7 +458,8 @@ Job_Dur() {
 Conv_Done() {
     if (Job.info.file = "")
         return 0
-    SplitPath, % Job.info.file,, dir,, name
+    SplitPath, % Job.info.file,,,, name
+    dir := Job.work
     if (Job.phase = "mp3") {
         q := RegExMatch(Job.item.quality, "^\d+k$") ? Job.item.quality : Cfg.audioQuality
         path := dir "\" name ".mp3", want := Job_Dur() * Num(RegExReplace(q, "\D")) * 125
@@ -471,7 +530,7 @@ Job_Finish() {
     code := Proc_Exit(Job.proc)
     Proc_Free(Job.proc)
     err := ReadFile(base ".err"), res := Json_Parse(ReadFile(base ".json"))
-    stopped := Job.stopped
+    stopped := Job.stopped, fail := Job.fail
     ; Après une erreur, la reprise repart d'où la barre en était
     it.pct := (stopped || Job.percent < 1) ? 0 : (Job.percent > 85 ? 85 : Job.percent)
     if (code = 0 && !stopped)
@@ -487,7 +546,7 @@ Job_Finish() {
         Hist_Add({title: title, path: res.filepath, id: it.id != "" ? it.id : res.id, type: it.type, dur: Num(res.duration), channel: res.uploader, date: A_Now, url: it.url})
         Notify("Téléchargement terminé", title)
     } else if (!stopped)
-        Job_Failed(it, Err_Explain(err), err)
+        Job_Failed(it, IsObject(fail) ? fail : Err_Explain(err), IsObject(fail) ? fail.text : err)
     Run_Clean(base)
     Bump()
 }
@@ -505,6 +564,13 @@ Job_Failed(it, e, raw) {
     if (e.kind = "net" && it.retry < 20) {
         it.retry++
         HoldUntil := A_TickCount + (it.retry < 4 ? 20000 : 120000), HoldReason := "Connexion internet perdue, reprise automatique"
+        Requeue(it)
+        return
+    }
+    if (e.kind = "lock" && it.retry < 6) {
+        ; Rien n'est perdu : yt-dlp repart du fichier partiel
+        it.retry++
+        HoldUntil := A_TickCount + 15000 * it.retry, HoldReason := "Fichier utilisé par un autre programme, nouvel essai automatique"
         Requeue(it)
         return
     }
@@ -534,8 +600,11 @@ Requeue(it) {
     Queue_Save()
 }
 
-; Traduit la sortie de yt-dlp en cause compréhensible. kind : auth, net, range, gone, disk, sponsor, engine
+; Traduit la sortie de yt-dlp en cause compréhensible. kind : lock, auth, net, range, gone, disk, sponsor, engine
 Err_Explain(txt) {
+    ; Un fichier verrouillé provoque ensuite un trompeur « fichier introuvable » : c'est la première cause qui compte
+    if (RegExMatch(txt, "i)WinError (32|33)\b|being used by another process"))
+        return {kind: "lock", text: "Le fichier est utilisé par un autre programme (synchronisation, antivirus, lecteur vidéo)."}
     line := ""
     Loop, Parse, txt, `n, `r
         if (InStr(A_LoopField, "ERROR:") = 1)
