@@ -1,2 +1,3 @@
 text=Tout est à jour
 phase=done
+latest=2.1.1

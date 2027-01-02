@@ -83,8 +83,9 @@ function renderChrome() {
   st.hidden = !state.engine.appReady; st.textContent = '1';
   const m = $('#mini-job'), j = state.job;
   m.hidden = !j || view === 'telechargements';
-  if (j) m.innerHTML = `<strong>${esc(j.title || j.url)}</strong><span class="track"><i style="width:${j.percent}%"></i></span><span class="num">${Math.round(j.percent)} %${j.eta ? ', reste ' + esc(j.eta) : ''}</span>`;
-  document.title = j ? `${Math.round(j.percent)} % · YouDlp` : 'YouDlp';
+  if (j) m.innerHTML = `<strong>${esc(j.title || j.url)}</strong><span class="track"><i id="mini-bar"></i></span><span class="num" id="mini-num"></span>`;
+  if (!j) document.title = 'YouDlp';
+  updateJob();
   renderNotices();
 }
 
@@ -183,11 +184,30 @@ function renderDownloads() {
     ${!j && !q.length && !e.length ? `<div class="empty"><h2>Aucun téléchargement en cours</h2><p>Copie des liens YouTube n'importe où dans Windows, ou colle-les dans la barre du haut.</p></div>` : ''}`;
   updateJob();
 }
+/* Entre deux réponses du serveur, la barre continue d'avancer selon le temps restant annoncé. */
+let bar = null;
+const jobPercent = () => {
+  const dt = (performance.now() - bar.at) / 1000;
+  return bar.shown = Math.max(bar.shown, Math.min(99.5, bar.p + (100 - bar.p) * Math.min(dt, 2) / Math.max(bar.eta, dt, .5)));
+};
 function updateJob() {
-  const j = state?.job, bar = $('#job-bar'); if (!j || !bar) return;
-  bar.style.width = j.percent + '%';
-  $('#job-facts').innerHTML = `<b>${Math.round(j.percent)} %</b><span>${esc(j.stage)}</span>${j.speed ? `<span>${esc(j.speed)}</span>` : ''}${j.eta ? `<span>Reste ${esc(j.eta)}</span>` : ''}${j.size ? `<span>${esc(j.size)}</span>` : ''}<span>${kind(j.type)}, ${esc(qLabel(j.type, j.quality))}</span>`;
+  const j = state?.job; if (!j) { bar = null; return; }
+  const run = j.key;
+  bar = { run, p: j.percent, eta: j.etaSec || 0, at: performance.now(), shown: bar && bar.run === run && j.percent > bar.shown - 5 ? bar.shown : 0 };
+  drawJob();
+  const facts = $('#job-facts'); if (!facts) return;
+  facts.innerHTML = `<b id="job-num">${Math.floor(bar.shown)} %</b><span>${esc(j.stage)}</span>${j.eta ? `<span>Reste ${esc(j.eta)}</span>` : ''}${j.speed ? `<span>${esc(j.speed)}</span>` : ''}${j.size ? `<span>${esc(j.size)}</span>` : ''}<span>${kind(j.type)}, ${esc(qLabel(j.type, j.quality))}</span>`;
 }
+function drawJob() {
+  if (!bar) return;
+  const p = jobPercent(), n = Math.floor(p) + ' %', eta = state?.job?.eta;
+  for (const id of ['#job-bar', '#mini-bar']) { const b = $(id); if (b) b.style.width = p.toFixed(2) + '%'; }
+  const num = $('#job-num'), mini = $('#mini-num');
+  if (num) num.textContent = n;
+  if (mini) mini.textContent = n + (eta ? ', reste ' + eta : '');
+  document.title = n + ' · YouDlp';
+}
+setInterval(drawJob, 200);
 
 /* ------------------------------------------------------------------------------ Historique */
 function renderHistory() {

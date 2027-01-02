@@ -95,7 +95,7 @@ input[type=checkbox]:not(.switch) { width: 18px; height: 18px; accent-color: var
 .seg button:hover { color: var(--ink); }
 .seg [aria-pressed=true] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px var(--shade); }
 .track { display: block; height: 4px; border-radius: 2px; background: var(--raise); overflow: hidden; }
-.track i { display: block; height: 100%; background: var(--acc); border-radius: 2px; transition: width .4s linear; }
+.track i { display: block; height: 100%; background: var(--acc); border-radius: 2px; transition: width .25s linear; }
 
 /* --- Barre d'ajout ------------------------------------------------------------------------ */
 .add { display: flex; align-items: flex-start; gap: 12px; padding: 8px 8px 8px 18px; margin-bottom: 30px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
